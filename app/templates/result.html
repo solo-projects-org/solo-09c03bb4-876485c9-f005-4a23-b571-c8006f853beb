@@ -17,6 +17,10 @@
     <a href="{{ url_for('download', job_id=job_id, filename='核对概要.csv') }}">下载核对概要 CSV</a> ｜
     <a href="{{ url_for('download', job_id=job_id, filename='漏计多计明细键.csv') }}">下载漏计/多计明细键全量 CSV</a>
   </p>
+  <p class="muted">
+    两份 CSV 均已完整写出；明细键 CSV 共 {{ key_rows }} 行差异（不含表头），
+    与下表各项“漏计/多计”计数之和一致；页面每项每类仅展示前 200 个键。
+  </p>
   <table style="margin-top:8px">
     <tr><th>版本</th><th>唯一明细键</th><th>数据格数</th><th>空值格</th><th>重复键</th><th>非数值格</th><th>合计项数</th></tr>
     <tr><td>旧版</td><td>{{ report.old_stats.unique_keys }}</td><td>{{ report.old_stats.data_cells }}</td>
@@ -54,23 +58,25 @@
         {{ item.status }}</span></td>
       <td>{{ item.old_count }} → {{ item.new_count }}</td>
       <td>
+        <div class="muted" style="margin-bottom:4px">共 <b>{{ item.missing_count }}</b> 个漏计键，页面列前 {{ row.missing|length }} 个</div>
         {% if row.missing %}
         <ul class="keylist">
           {% for plant, month, metric in row.missing %}
           <li>{{ plant }} / {{ month }} / {{ metric }}</li>
           {% endfor %}
         </ul>
-        {% if row.missing_truncated %}<span class="muted">仅展示前 200 条，完整见 CSV（共 {{ item.missing_keys|length }} 条）</span>{% endif %}
+        {% if row.missing_truncated %}<span class="muted">仅展示前 200 条，全部 {{ item.missing_count }} 条见 CSV</span>{% endif %}
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
       <td>
+        <div class="muted" style="margin-bottom:4px">共 <b>{{ item.extra_count }}</b> 个多计键，页面列前 {{ row.extra|length }} 个</div>
         {% if row.extra %}
         <ul class="keylist">
           {% for plant, month, metric in row.extra %}
           <li>{{ plant }} / {{ month }} / {{ metric }}</li>
           {% endfor %}
         </ul>
-        {% if row.extra_truncated %}<span class="muted">仅展示前 200 条，完整见 CSV（共 {{ item.extra_keys|length }} 条）</span>{% endif %}
+        {% if row.extra_truncated %}<span class="muted">仅展示前 200 条，全部 {{ item.extra_count }} 条见 CSV</span>{% endif %}
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
       <td>

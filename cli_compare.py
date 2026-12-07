@@ -2,7 +2,11 @@
 
 用法：
     python3 -I cli_compare.py 旧版.xlsx 新版.xlsx [--old-orient plant_rows|metric_rows]
-                                                  [--new-orient ...] [--out-dir 目录]
+                                                  [--new-orient ...] [--out-dir 报告目录]
+
+带 ``--out-dir`` 时走流式流水线：全量差异直接写入
+``漏计多计明细键.csv``（不把所有差异键留在内存），两份 CSV 全部写完后
+原子发布；写出失败会打印原因并以退出码 2 结束。
 """
 
 from __future__ import annotations
@@ -18,8 +22,9 @@ if os.path.isdir(_VENDOR):  # 本地无虚拟环境时使用项目内依赖，-I
 sys.path.insert(0, _PROJECT_ROOT)
 
 from app.core.compare import compare_bundles, keys_for_web  # noqa: E402
-from app.core.report import write_key_details_csv, write_summary_csv  # noqa: E402
+from app.core.pipeline import ReportWriteError, publish_reports  # noqa: E402
 from app.core.workbook import load_bundle  # noqa: E402
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="水务月报模板换位核对（CLI）")
@@ -41,33 +46,42 @@ def main(argv: list[str] | None = None) -> int:
     if old.index.duplicate_keys or new.index.duplicate_keys:
         print(f"重复键: 旧={len(old.index.duplicate_keys)} 新={len(new.index.duplicate_keys)}")
 
-    report = compare_bundles(old, new)
+    published = None
+    if args.out_dir:
+        os.makedirs(args.out_dir, exist_ok=True)
+        try:
+            published = publish_reports(old, new, args.out_dir)
+        except ReportWriteError as exc:
+            print(f"错误：{exc}", file=sys.stderr)
+            return 2
+        report = published.report
+    else:
+        report = compare_bundles(old, new)
+
     for warning in report.global_warnings:
         print("提示:", warning)
     print("-" * 72)
     for item in report.item_results:
         view = keys_for_web(item)
-        print(f"[{item.status}] 编号 {item.number}: 引用格数 {item.old_count} -> {item.new_count}")
+        print(f"[{item.status}] 编号 {item.number}: 引用键数 {item.old_count} -> {item.new_count}"
+              f"；漏计 {item.missing_count}，多计 {item.extra_count}")
         for plant, month, metric in view["missing"]:
             print(f"    漏计: {plant} / {month} / {metric}")
-        if item.missing_keys and view["missing_truncated"]:
-            print(f"    ...漏计共 {len(item.missing_keys)} 条，详见 CSV")
+        if view["missing_truncated"]:
+            print(f"    ...漏计共 {item.missing_count} 条，页面/预览仅前 200，详见 CSV")
         for plant, month, metric in view["extra"]:
             print(f"    多计: {plant} / {month} / {metric}")
-        if item.extra_keys and view["extra_truncated"]:
-            print(f"    ...多计共 {len(item.extra_keys)} 条，详见 CSV")
+        if view["extra_truncated"]:
+            print(f"    ...多计共 {item.extra_count} 条，页面/预览仅前 200，详见 CSV")
         for reason in item.review_reasons:
             print("    待复核:", reason)
     print("-" * 72)
     print("状态汇总:", report.summary)
 
-    if args.out_dir:
-        os.makedirs(args.out_dir, exist_ok=True)
-        summary_path = os.path.join(args.out_dir, "核对概要.csv")
-        keys_path = os.path.join(args.out_dir, "漏计多计明细键.csv")
-        write_summary_csv(summary_path, report)
-        write_key_details_csv(keys_path, report)
-        print("CSV 已写出:", summary_path, "|", keys_path)
+    if published is not None:
+        print("CSV 已写出（两份均完整写完后发布）:")
+        print("  ", published.summary_csv)
+        print("  ", published.keys_csv, f"（差异 {published.key_rows} 行）")
     return 0
 
 
